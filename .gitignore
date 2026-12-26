@@ -1,0 +1,10 @@
+target/
+.idea/
+*.iml
+*.asc
+*.gpg
+.env
+__pycache__/
+verified/
+download/
+central-bundle.zip

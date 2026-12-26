@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Resolve using an empty Maven repository in CI, or a separately installed local copy.
+set -euo pipefail
+mkdir -p target/consumer/src
+cp -R src/test target/consumer/src/
+cat > target/consumer/pom.xml <<'XML'
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>example</groupId><artifactId>probe</artifactId><version>1</version>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>de.dasta-gmbh</groupId><artifactId>edifact-compare</artifactId>
+      <version>0.1.0</version><scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId>
+      <version>5.13.4</version><scope>test</scope>
+    </dependency>
+  </dependencies>
+  <build><plugins>
+    <plugin>
+      <groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId>
+      <version>3.14.1</version>
+    </plugin>
+    <plugin>
+      <groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId>
+      <version>3.5.4</version><configuration><failIfNoTests>true</failIfNoTests></configuration>
+    </plugin>
+  </plugins></build>
+</project>
+XML
+cd target/consumer
+opts=()
+case "${1:-public}" in
+  local) opts=(-v "${LOCAL_M2:?}:/root/.m2" --network none) ;;
+  public) ;;
+  *) exit 2 ;;
+esac
+docker run --rm "${opts[@]}" -v "$PWD:/consumer" -w /consumer \
+  maven@sha256:1a352420f7aba21f5ad08df31bab55f74c013fb491f1ae8ab1dd7ff9ed698584 \
+  mvn -B -ntp test
