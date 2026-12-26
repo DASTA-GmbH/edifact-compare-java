@@ -1,0 +1,119 @@
+name: EDIFACT Compare for Java
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        description: Check only, create GitHub release, publish that release to Central, or verify Central
+        options: [check, github, central, verify]
+        default: check
+        required: true
+      confirm:
+        type: string
+        description: 'For github or central enter de.dasta-gmbh:edifact-compare:0.1.0'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        java: [17, 21]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts
+      - run: bash scripts/build.sh ${{ matrix.java }}
+
+  release:
+    needs: test
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.mode == 'github' &&
+      github.repository == 'DASTA-GmbH/edifact-compare-java' && github.ref == 'refs/heads/main' &&
+      github.run_attempt == '1' && vars.JAVA_RELEASE_COMMIT_SHA == github.sha &&
+      inputs.confirm == 'de.dasta-gmbh:edifact-compare:0.1.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    environment: github-release
+    concurrency: edifact-compare-java-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: bash scripts/build.sh 17
+      - run: bash scripts/release.sh github
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA: ${{ vars.JAVA_RELEASE_COMMIT_SHA }}
+          CONFIRM: ${{ inputs.confirm }}
+
+  publish:
+    needs: test
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.mode == 'central' &&
+      github.repository == 'DASTA-GmbH/edifact-compare-java' && github.ref == 'refs/heads/main' &&
+      github.run_attempt == '1' && vars.CENTRAL_RELEASE_COMMIT_SHA == github.sha &&
+      vars.CENTRAL_RUN_NUMBER == github.run_number &&
+      inputs.confirm == 'de.dasta-gmbh:edifact-compare:0.1.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: maven-central
+    concurrency: edifact-compare-java-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: bash scripts/release.sh central
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA: ${{ vars.CENTRAL_RELEASE_COMMIT_SHA }}
+          APPROVED_RUN: ${{ vars.CENTRAL_RUN_NUMBER }}
+          CONFIRM: ${{ inputs.confirm }}
+      - name: Fetch public signing key
+        env:
+          FPR: ${{ vars.GPG_FINGERPRINT }}
+        run: |
+          [[ $FPR =~ ^[0-9A-F]{40}$ ]]
+          curl --fail --silent --show-error --max-time 30 --output public.asc \
+            "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$FPR"
+      - name: Sign release and verify against the published key
+        run: bash scripts/sign.sh
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          GPG_FINGERPRINT: ${{ vars.GPG_FINGERPRINT }}
+      - name: Submit once and track the deployment
+        run: python3 -I scripts/central.py publish
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+
+  verify:
+    needs: [test, publish]
+    if: >-
+      always() && !cancelled() && needs.test.result == 'success' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'DASTA-GmbH/edifact-compare-java' && github.ref == 'refs/heads/main' &&
+      (inputs.mode == 'verify' || needs.publish.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check release tag
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.1.0" --jq .object.sha)" = "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: python3 -I scripts/central.py verify
+      - run: bash scripts/consumer.sh public
