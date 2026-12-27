@@ -10,6 +10,7 @@ test "$APPROVED_SHA" = "$GITHUB_SHA"
 test "$CONFIRM" = "de.dasta-gmbh:edifact-compare:0.1.0"
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+release_sha=$GITHUB_SHA
 if [[ $1 == github ]]; then
   test "$(gh api "$repo/git/matching-refs/tags/$tag" --jq length)" = 0
   gh api "$repo/releases?per_page=100" --paginate --jq '.[].tag_name' > target/existing-tags
@@ -22,9 +23,11 @@ if [[ $1 == github ]]; then
     target/edifact-compare-0.1.0{.jar,-sources.jar,-javadoc.jar,.pom} scripts/SHA256SUMS
 else
   test "$1" = central
+  # The workflow may advance independently of the immutable 0.1.0 artifacts.
+  release_sha=ef366d13755440a961c410515a068988c5143cb2
   test "$APPROVED_RUN" = "$GITHUB_RUN_NUMBER"
 fi
-test "$(gh api "$repo/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+test "$(gh api "$repo/git/ref/tags/$tag" --jq .object.sha)" = "$release_sha"
 test "$(gh api "$repo/releases/tags/$tag" --jq '.draft or .prerelease')" = false
 gh release download "$tag" --dir verified
 cmp scripts/SHA256SUMS verified/SHA256SUMS

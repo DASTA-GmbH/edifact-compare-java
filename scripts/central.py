@@ -16,15 +16,20 @@ STEM = "edifact-compare-0.1.0"
 FILES = tuple(STEM + suffix for suffix in (".jar", ".pom", "-sources.jar", "-javadoc.jar"))
 DOWNLOAD = "repo.maven.apache.org"
 PORTAL = "central.sonatype.com"
+USER_AGENT = "DASTA-EDIFACT-Compare/0.1.0 (+https://github.com/DASTA-GmbH/edifact-compare-java)"
 API = "/api/v1/publisher/"
 ARCHIVE = Path("central-bundle.zip")
 
 
 def request(host, path, body=None, headers=None):
+    headers = dict(headers or {})
+    if any(key.lower() == "authorization" for key in headers) and host != PORTAL:
+        raise ValueError("Unexpected authorization destination")
+    headers["User-Agent"] = USER_AGENT
     connection = http.client.HTTPSConnection(host, timeout=60)
     try:
         # Never follow redirects, retry an upload or echo authenticated response bodies.
-        connection.request("GET" if body is None else "POST", path, body, headers or {})
+        connection.request("GET" if body is None else "POST", path, body, headers)
         response = connection.getresponse()
         return response.status, response.read(8 * 1024 * 1024)
     finally:
@@ -57,6 +62,9 @@ def bundle():
 
 
 def preflight():
+    code, _ = request(PORTAL, "/")
+    if code != 200:
+        raise RuntimeError(f"Public Portal page HTTP {code}. No upload attempted.")
     for path in ("/wissen/edifact-compare/", "/en/insights/edifact-compare/"):
         code, html = request("www.dasta-gmbh.de", path)
         if code != 200 or b'id="edifact-compare-java"' not in html:
@@ -73,7 +81,8 @@ def post(path, body, content_type):
                "Content-Type": content_type}
     code, data = request(PORTAL, API + path, body, headers)
     if code not in (200, 201, 202):
-        raise RuntimeError(f"Portal HTTP {code}. Inspect deployments before any further action.")
+        operation = path.partition("?")[0]
+        raise RuntimeError(f"Portal {operation} HTTP {code}. Inspect deployments before any further action.")
     return data
 
 
